@@ -2,8 +2,8 @@ import { test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { extractPdfText, MAX_PDF_BYTES } from '../src/features/chat/pdf-attachment.ts';
 
-vi.mock('pdfjs-dist/build/pdf.worker.min.mjs?url', () => ({
-  default: new URL('../node_modules/pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).href,
+vi.mock('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url', () => ({
+  default: new URL('../node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs', import.meta.url).href,
 }));
 
 function pdfFile(content: string, pageCount = 1): File {

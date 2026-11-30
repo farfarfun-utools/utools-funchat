@@ -1,13 +1,16 @@
 import { MAX_ATTACHMENTS, MAX_IMAGE_EDGE, readImageAttachment } from './attachments.ts';
 import type { ImageAttachment } from './attachments.ts';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 
 export const MAX_PDF_BYTES = 20 * 1024 * 1024;
 export const MAX_PDF_TEXT = 30_000;
 
 async function openPdf(file: File) {
   if (file.size > MAX_PDF_BYTES) throw new Error('PDF 最大支持 20 MB');
-  const pdfjs = await import('pdfjs-dist');
+  // pdfjs-dist v6 标准构建直接依赖 ES2025/ES2026 新 API（如 Promise.try、
+  // Map.prototype.getOrInsertComputed、Uint8Array.fromBase64），在 Node 22
+  // 测试环境和旧版 uTools Electron Chromium 里会直接报错；legacy 构建内置对应 polyfill。
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
   const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), useSystemFonts: true });
   try {
@@ -60,7 +63,7 @@ export async function renderPdfPages(file: File, room: number): Promise<ImageAtt
       canvas.height = Math.ceil(viewport.height);
       const context = canvas.getContext('2d');
       if (!context) throw new Error('无法绘制 PDF 页面');
-      await page.render({ canvasContext: context, viewport, background: '#fff' }).promise;
+      await page.render({ canvas, canvasContext: context, viewport, background: '#fff' }).promise;
       const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error('PDF 页面无法转成图片')), 'image/jpeg', 0.7));
       images.push(await readImageAttachment(new File([blob], `${file.name} 第${index}页.jpg`, { type: 'image/jpeg' })));
       canvas.width = canvas.height = 0;
