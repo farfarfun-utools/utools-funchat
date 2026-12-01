@@ -6,7 +6,7 @@
 
 <div align="center">
 
-<img src="utools/logo.png" alt="funchat" width="160" height="160">
+<img src="https://farfarfun.com/brand/png/icon/funchat-256.png" alt="funchat" width="160" height="160">
 
 [![License](https://img.shields.io/github/license/farfarfun-utools/utools-funchat?color=0ca47f)](LICENSE)
 [![uTools](https://img.shields.io/badge/uTools-plugin-0ca47f)](https://u.tools)
