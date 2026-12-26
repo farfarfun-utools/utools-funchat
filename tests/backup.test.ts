@@ -203,3 +203,11 @@ test('names the file by local date, not UTC', () => {
   assert.equal(backupFilename(new Date(2026, 9, 18, 23, 30)), 'funchat-2026-10-18.json');
   assert.equal(backupFilename(new Date(2026, 0, 5)), 'funchat-2026-01-05.json');
 });
+
+test('empty or completely invalid documents cannot erase the current library', () => {
+  seed();
+  const previous = buildBackup();
+  assert.equal(parseBackup({ ...previous, documents: [{ _id: 'unknown@1' }] }), null);
+  assert.throws(() => applyBackup({ ...previous, documents: [] }), /停止覆盖/);
+  assert.deepEqual(buildBackup().documents, previous.documents);
+});
