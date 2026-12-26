@@ -28,7 +28,7 @@
 
 ## UPXS 安装与发布
 
-下载 `utools-funchat-1.0.8.upxs` 并导入 uTools。也可在成功的 CI 中下载 `utools-funchat-upxs` 附件。[v1.0.8 Release](https://github.com/farfarfun-utools/utools-funchat/releases/tag/v1.0.8)
+从 [最新正式版](https://github.com/farfarfun-utools/utools-funchat/releases/latest) 下载 `.upxs` 并导入 uTools，也可下载成功 CI 的 `utools-funchat-upxs` 附件。
 
 项目根目录 [`identity.json`](identity.json) 明文维护官方项目 ID `zc8khhsw`。`mid`、`uid`、`cellphone` 由 `farfarfun-utools` 组织的 `UTOOLS_MID`、`UTOOLS_UID`、`UTOOLS_CELLPHONE` Secrets 注入，不写入公开配置。CI 和 Release 统一调用固定版本的 [utools-devtools](https://github.com/farfarfun-action/utools-devtools)，生成 `.upxs` 与 `SHA256SUMS`，PR 不执行身份打包。
 
@@ -62,7 +62,7 @@
 | **话题回溯** | 每个好友的历史话题独立存档，支持收藏、全文搜索、随时继续 |
 | **全局搜索** | 一个输入框同时搜好友和所有历史话题，直接跳到那次对话 |
 | **一键导出** | 整段会话导出 Markdown / HTML / PDF，单条消息存成 PNG 图片 |
-| **全量备份** | 好友、会话、生成图片和设置导成一份 JSON，换台机器整库恢复回来。备份内含明文 API 密钥，见下方「数据与隐私」 |
+| **全量备份** | 好友、会话、生成图片和设置导成一份 JSON，换台机器整库恢复回来。当前源码支持密码加密，见下方「数据与隐私」 |
 | **明暗主题** | 浅色、深色、跟随系统 |
 | **本地优先** | 会话和配置默认保存在 uTools 本地数据库；聊天消息会发送到所选的 uTools AI，使用私有 API 时消息和 API Key 会发送到用户配置的 OpenAI 兼容服务 |
 
@@ -120,8 +120,9 @@ sh build.sh
   同步到其他设备。只想留在本机，请关闭 uTools 的数据同步功能。
 - 卸载插件会一并删除这些数据。换设备或重装前，到「设置 → 数据备份」导一份出来，或者确认
   uTools 的数据同步是开着的。
-- **备份文件内含明文 API 密钥**，等同于凭据：拿到文件的人可以用你的账号调用那些服务。请妥善
-  保管、不要分享。恢复是整库替换，会把当前的好友、会话和设置（包括正在用的密钥配置）一并顶掉。
+- **备份包含完整聊天记录和 API 密钥**。导出时默认提示设置至少 12 个字符的密码，使用 Web Crypto 的 PBKDF2-SHA256（60 万次）和 AES-256-GCM 加密文件。插件不保存备份密码，忘记后无法恢复。数据库和同步行为不受文件加密影响。
+- 可直接恢复旧版 JSON。FunChat v1.0.9 及更早版本只能读取明文，向旧版迁移时需选择「改用明文」并确认。拿到明文文件的人可以用你的账号调用服务，请妥善保管。
+- 恢复会在解锁和确认后替换好友、会话和设置，包括当前 API 密钥。解密失败或空文档列表覆盖已有文档时会停止。
 - 导出的 Markdown / HTML / Word / PDF 和消息图片里只有对话正文，不含 Key。
 - 请勿在共享设备上保存重要凭据。
 

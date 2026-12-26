@@ -4,11 +4,7 @@
 // 「导出 Markdown / HTML / PDF」—— 那是给人看的，丢掉了角色、模型参数和话题结构，导不
 // 回来，当不了备份。换设备除了开 uTools 会员的数据同步之外没有别的手段。
 //
-// 备份里**含明文 API 密钥**。这是有意的：恢复完还要手动把几个服务的密钥重新填一遍，
-// 那这份备份就只恢复了一半，而「少了什么」恰恰是最不容易当场发现的（funotp 也是这么
-// 做的）。代价是这个文件等同于凭据，所以界面上的确认框、README 都必须把这件事说在明
-// 面上 —— 见 docs/roadmap.md 里记的那三件配套事项。
-//
+// 完整恢复需要包含 API 密钥。设置页在写出文件前加密或让用户确认明文导出。
 // 这一层只碰数据库和 dbStorage，不碰 Vue：恢复之后界面怎么跟上由 store 的 reload 负责。
 import { clonePlain } from './plain-clone.ts';
 import { host } from './utools.ts';
@@ -92,19 +88,16 @@ export function serializeBackup(backup: Backup): string {
 /**
  * 解析并校验一份备份。
  *
- * 整份拒绝（返回 null）只有三种情况：不是 JSON、不是本插件的备份、版本比我们认识的新。
+ * 拒绝无法识别、版本过新或全部文档均无效的备份。
  * 其余一律「能认多少认多少」：单条文档坏了就跳过并计入 dropped，由界面如实报出来 ——
  * 一个字段不对就把整份备份判死，用户手上那份可能是唯一的一份。
  *
- * @param text 备份文件内容。
+ * @param raw 备份 JSON 文本或解密后的对象。
  * @returns 解析结果；不是可用的备份时返回 null。
  */
-export function parseBackup(text: string): ParsedBackup | null {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    return null;
+export function parseBackup(raw: unknown): ParsedBackup | null {
+  if (typeof raw === 'string') {
+    try { raw = JSON.parse(raw); } catch { return null; }
   }
   if (!isPlainObject(raw)) return null;
   // funchat 这个键同时起到「是不是本插件的备份」的作用：别的 JSON 不会有它。
@@ -124,6 +117,8 @@ export function parseBackup(text: string): ParsedBackup | null {
     delete copy._rev;
     return copy;
   });
+
+  if (raw.documents.length && !documents.length) return null;
 
   return {
     backup: {
@@ -147,6 +142,7 @@ export function parseBackup(text: string): ParsedBackup | null {
  */
 export function applyBackup(backup: Backup): { documents: number } {
   const previous = BACKUP_PREFIXES.flatMap((prefix) => host.db.allDocs(prefix));
+  if (previous.length && !backup.documents.length) throw new Error('备份没有有效文档，已停止覆盖');
   const previousSettings = clonePlain(loadSettings());
   const write = (source: StorageDocument): void => {
     const document = clonePlain(source);

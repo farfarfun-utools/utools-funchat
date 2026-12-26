@@ -4,16 +4,16 @@
 // backup.test.ts 盯的是数据本身，这里盯的是「点了到底有没有发生」：确认框没点确定就不该
 // 写盘、点了取消不该谎报成功、恢复完界面要跟着换掉。这类故障在界面上看不出来 —— 按钮按下
 // 去、什么都没变，用户只会以为是自己没点中。
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { mount } from '@vue/test-utils';
 import SettingsView from '../src/features/settings/SettingsView.vue';
 import { serializeBackup } from '../src/services/backup.ts';
 import { saveSettings } from '../src/services/storage.ts';
 import { host } from '../src/services/utools.ts';
-import { useChatStore } from '../src/stores/chat.ts';
+import * as chat from '../src/stores/chat.ts';
 
-const store = useChatStore();
+const store = chat.useChatStore();
 
 async function setup() {
   for (const document of host.db.allDocs('')) host.db.remove(document._id);
@@ -51,6 +51,7 @@ test('导出要先过确认框，确认后写出的备份里有好友和明文�
 
   const wrapper = mount(SettingsView);
   await findButton(wrapper, '导出备份').trigger('click');
+  await wrapper.find('.backup-password .plain').trigger('click');
   await wrapper.vm.$nextTick();
   assert.equal(saved.length, 0, '确认框还没点，不该已经写盘');
 
@@ -62,6 +63,21 @@ test('导出要先过确认框，确认后写出的备份里有好友和明文�
   assert.match(wrapper.find('.backup-status').text(), /已导出/);
 });
 
+test('当前会话未能保存时停止导出，避免写出不完整的备份', async () => {
+  await setup();
+  const save = vi.fn(async () => true);
+  window.saveFile = save;
+  const stub = vi.spyOn(chat, 'useChatStore').mockReturnValueOnce({ ...store, persistCurrentConversation: () => false });
+  const wrapper = mount(SettingsView);
+  stub.mockRestore();
+  await findButton(wrapper, '导出备份').trigger('click');
+  await wrapper.get('.backup-password .plain').trigger('click');
+  await wrapper.vm.$nextTick();
+  await confirmDialog(wrapper, true);
+  assert.equal(save.mock.calls.length, 0);
+  assert.match(wrapper.get('.backup-status').text(), /保存失败/);
+});
+
 test('在保存对话框里取消，不报「已导出」', async () => {
   await setup();
   // preload 的 saveFile 在用户取消时返回 false。原来这条路径一律当成功，用户取消了
@@ -70,6 +86,7 @@ test('在保存对话框里取消，不报「已导出」', async () => {
 
   const wrapper = mount(SettingsView);
   await findButton(wrapper, '导出备份').trigger('click');
+  await wrapper.find('.backup-password .plain').trigger('click');
   await wrapper.vm.$nextTick();
   await confirmDialog(wrapper, true);
 
@@ -135,6 +152,7 @@ test('导出或读取备份文件抛错时会展示错误提示', async () => {
   window.saveFile = async () => { throw new Error('磁盘只读'); };
   const wrapper = mount(SettingsView);
   await findButton(wrapper, '导出备份').trigger('click');
+  await wrapper.find('.backup-password .plain').trigger('click');
   await wrapper.vm.$nextTick();
   await confirmDialog(wrapper, true);
   assert.match(wrapper.find('.backup-status').text(), /磁盘只读/);
@@ -144,4 +162,37 @@ test('导出或读取备份文件抛错时会展示错误提示', async () => {
   await new Promise((resolve) => setTimeout(resolve));
   await wrapper.vm.$nextTick();
   assert.match(wrapper.find('.backup-status').text(), /无权限读取/);
+});
+
+test('加密导出要求密码一致，取消不写盘，恢复前须先解锁', async () => {
+  await setup();
+  const saved: string[] = [];
+  window.saveFile = async (_options, data) => { saved.push(String(data)); return true; };
+  const wrapper = mount(SettingsView);
+  const dialog = wrapper.get('.backup-password');
+  const secret = 'example long passphrase';
+
+  await findButton(wrapper, '导出备份').trigger('click');
+  await dialog.get('input').setValue(secret);
+  await dialog.get('form').trigger('submit');
+  assert.match(dialog.get('[role=alert]').text(), /不一致/);
+  await dialog.trigger('cancel');
+  assert.equal(saved.length, 0);
+  assert.equal((dialog.get('input').element as HTMLInputElement).value, '');
+
+  await findButton(wrapper, '导出备份').trigger('click');
+  for (const input of dialog.findAll('input')) await input.setValue(secret);
+  await dialog.get('form').trigger('submit');
+  await vi.waitFor(() => assert.equal(saved.length, 1), { timeout: 5000 });
+  assert.equal(JSON.parse(saved[0]).encryptedBackup, 1);
+  assert.ok(!saved[0].includes('sk-secret-123'));
+  window.openTextFile = async () => saved[0];
+  await findButton(wrapper, '恢复备份').trigger('click');
+  await vi.waitFor(() => assert.ok(dialog.attributes('open') !== undefined));
+  await dialog.get('input').setValue(secret);
+  await dialog.get('form').trigger('submit');
+  await vi.waitFor(() => assert.ok(wrapper.get('.confirm-dialog').attributes('open') !== undefined), { timeout: 5000 });
+  await confirmDialog(wrapper, true);
+  assert.match(wrapper.get('.backup-status').text(), /已恢复/);
+  assert.equal(store.state.settings.apiKey, 'sk-secret-123');
 });

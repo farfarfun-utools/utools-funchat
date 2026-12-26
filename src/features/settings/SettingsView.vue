@@ -4,6 +4,8 @@ import { saveAgent } from '../../services/storage.js';
 import { applyBackup, backupFilename, buildBackup, parseBackup, serializeBackup } from '../../services/backup.js';
 import { downloadInBrowser } from '../chat/message-tools.js';
 import { useChatStore } from '../../stores/chat.js';
+import { encryptBackup, unlockBackup } from '../../services/backup-crypto.js';
+import BackupPasswordDialog from '../../components/BackupPasswordDialog.vue';
 import ConfirmDialog from '../../components/ConfirmDialog.vue';
 import ModelPickerDialog from '../chat/ModelPickerDialog.vue';
 
@@ -60,29 +62,32 @@ function replaceModels() {
   }
 }
 
+const passwordDialog = ref<InstanceType<typeof BackupPasswordDialog>>();
 const confirmDialog = ref<InstanceType<typeof ConfirmDialog>>();
 const restoreInput = ref<HTMLInputElement>();
 const backupStatus = ref('');
 const backupBusy = ref(false);
 
 async function exportBackup() {
-  const agreed = await confirmDialog.value?.open({
-    title: '导出备份',
-    // 这里不能只说「内容为明文」：用户要掂量的是「这个文件丢了会怎样」，而答案是
-    // 别人可以拿你的密钥调用你的账号。
-    message: '备份包含好友、全部会话，以及 API 路线里的明文密钥——拿到文件的人可以用你的账号调用服务。请妥善保管。',
-    confirmText: '导出',
-  });
-  if (!agreed) return;
-
+  backupStatus.value = '';
   backupBusy.value = true;
   try {
+    const password = await passwordDialog.value?.ask('save');
+    if (password == null) return;
+    if (password === '' && !await confirmDialog.value?.open({
+      title: '导出明文备份',
+      message: '备份包含全部会话和明文 API 密钥。拿到文件的人能查看聊天记录并用你的账号调用服务。',
+      confirmText: '确认导出',
+    })) return;
     // 正在看的这段对话可能还没落盘（平时是退出插件时才写），不先存一下，导出的备份里
     // 就缺了用户刚说完的那几句——而这恰恰是他最可能想保住的部分。
-    store.persistCurrentConversation();
+    if (!store.persistCurrentConversation()) {
+      throw new Error(store.state.saveError || '当前会话保存失败，已停止导出');
+    }
     const backup = buildBackup();
     const filename = backupFilename();
-    const content = serializeBackup(backup);
+    const text = serializeBackup(backup);
+    const content = password ? await encryptBackup(text, password, 'funchat') : text;
 
     // 不走 message-tools 的 saveToDisk：它把「用户在对话框里点了取消」和「这个环境压根
     // 没有原生保存能力」都返回成 false，图片导出那边据此退回浏览器下载——放在这里就成了
@@ -133,7 +138,17 @@ async function readPickedFile(event: Event) {
 }
 
 async function restoreBackup(content: string) {
-  const parsed = parseBackup(content);
+  backupStatus.value = '';
+  let raw: unknown;
+  try { raw = JSON.parse(content); } catch { raw = null; }
+  backupBusy.value = true;
+  try {
+    raw = await unlockBackup(raw, 'funchat', mode => passwordDialog.value!.ask(mode));
+  } finally {
+    backupBusy.value = false;
+  }
+  if (raw === undefined) return;
+  const parsed = parseBackup(raw);
   if (!parsed) {
     backupStatus.value = '这份文件不是 FunChat 备份，或者格式比当前版本更新';
     return;
@@ -143,7 +158,7 @@ async function restoreBackup(content: string) {
     title: '恢复备份',
     // 「整库替换」必须说在前面：当前这台机器上的密钥配置也会被备份里的那套顶掉，
     // 默不作声地换掉用户正在用的线路，比恢复失败更糟。
-    message: `将用备份里的 ${parsed.backup.documents.length} 条数据替换当前全部好友、会话与设置（含 API 密钥），现有内容不再保留。`,
+    message: `将用备份里的 ${parsed.backup.documents.length} 条数据替换当前全部好友、会话与设置（含 API 密钥），现有内容不再保留。${parsed.dropped ? `另有 ${parsed.dropped} 条无效数据将被跳过。` : ''}`,
     confirmText: '替换',
   });
   if (!agreed) return;
@@ -214,11 +229,11 @@ async function restoreBackup(content: string) {
         <div class="backup-actions">
           <button type="button" :disabled="backupBusy" @click="exportBackup"><i class="iconfont icon-download" aria-hidden="true"></i>导出备份</button>
           <button type="button" :disabled="backupBusy" @click="chooseBackup"><i class="iconfont icon-file" aria-hidden="true"></i>恢复备份</button>
-          <span v-if="backupStatus" class="backup-status">{{ backupStatus }}</span>
+          <span v-if="backupStatus" class="backup-status" role="status">{{ backupStatus }}</span>
         </div>
         <div class="instructions">
           <p>备份内容：全部好友、全部会话（含消息里的图片）、以及设置和 API 路线。</p>
-          <p><b>备份文件内含明文 API 密钥</b>，等同于凭据，请妥善保管、不要分享。</p>
+          <p>建议加密备份。选择明文导出会暴露聊天记录和 API 密钥。</p>
           <p>恢复是整库替换：会用备份里的内容顶掉当前的好友、会话和设置，现有内容不再保留。</p>
         </div>
         <input ref="restoreInput" type="file" accept="application/json,.json" hidden @change="readPickedFile">
@@ -228,6 +243,7 @@ async function restoreBackup(content: string) {
   </main>
 
   <ConfirmDialog ref="confirmDialog" />
+  <BackupPasswordDialog ref="passwordDialog" />
   <ModelPickerDialog ref="picker" />
 </template>
 
