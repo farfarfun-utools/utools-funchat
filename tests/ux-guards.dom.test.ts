@@ -89,3 +89,24 @@ test('ChatExportMenu 一键复制后显示已复制状态反馈', async () => {
   assert.ok(wrapper.find('.chat-more.is-copied').exists());
   wrapper.unmount();
 });
+
+test('输入中再次划词需手动追加，切换页面不重复带入', async () => {
+  const original = host.onPluginEnter;
+  let enter;
+  host.onPluginEnter = handler => { enter = handler; };
+  try {
+    await resetStore();
+    const wrapper = mount(ChatComposer);
+    await wrapper.get('textarea').setValue('还没发');
+    await enter({ type: 'over', code: 'funchat-over', payload: '选中文字' });
+    assert.equal(wrapper.get('textarea').element.value, '还没发');
+    await wrapper.get('.selection-offer button').trigger('click');
+    assert.equal(wrapper.get('textarea').element.value, '还没发\n选中文字');
+    assert.equal(store.state.messages.length, 0);
+    wrapper.unmount();
+    store.newConversation();
+    const next = mount(ChatComposer);
+    assert.equal(next.get('textarea').element.value, '');
+    next.unmount();
+  } finally { host.onPluginEnter = original; }
+});

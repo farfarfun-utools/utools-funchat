@@ -31,6 +31,10 @@ const filtered = computed(() => {
     .map((history) => ({ history, tokens: history.tokens || 0 }));
 });
 
+const unsent = computed(() => tab.value === 'history' && !query.value
+  ? store.unsentTopics.value.filter(([, draft]) => draft.agentId === store.state.currentAgent?._id)
+  : []);
+const draftIds = computed(() => new Set(store.pendingDrafts.value.map(([key]) => key)));
 const totalTokens = computed(() => filtered.value.reduce((sum, item) => sum + item.tokens, 0));
 
 function formatDate(value: string | undefined): string {
@@ -78,10 +82,13 @@ async function clearHistories() {
       </nav>
 
       <div class="history-list">
+        <button v-for="[key, draft] in unsent" :key="key" class="unsent" type="button" @click="store.selectAgent(store.state.currentAgent, key)">
+          未发送草稿 · {{ draft.text.length }} 字 · {{ draft.attachments.length + Number(!!draft.pdf) }} 个附件
+        </button>
         <article v-for="{ history, tokens } in filtered" :key="history._id" tabindex="0" @click="store.openHistory(history)" @keydown.enter="store.openHistory(history)">
           <div class="history-row">
             <i class="iconfont icon-chat history-chat" aria-hidden="true"></i>
-            <b>{{ history.title || '无标题' }}</b>
+            <b>{{ draftIds.has(history._id) ? '［草稿］' : '' }}{{ history.title || '无标题' }}</b>
             <div class="history-actions">
               <button type="button" :title="history.isFavorite ? '取消收藏' : '收藏'" :aria-label="history.isFavorite ? '取消收藏' : '收藏'" @click.stop="store.toggleFavorite(history)">
                 <i class="iconfont" :class="history.isFavorite ? 'icon-stars-fill' : 'icon-stars'" aria-hidden="true"></i>
@@ -97,7 +104,7 @@ async function clearHistories() {
             <span class="history-tokens" :title="`约 ${tokens.toLocaleString()} tokens`">{{ formatTokens(tokens) }} tokens</span>
           </small>
         </article>
-        <div v-if="!filtered.length" class="history-empty">
+        <div v-if="!filtered.length && !unsent.length" class="history-empty">
           <svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="m24 4 16 9v21l-16 10L8 34V13zM8 13l16 10 16-10M24 23v21" stroke="currentColor" stroke-width="2"></path></svg>
           <span>没有记录</span>
         </div>
@@ -130,6 +137,8 @@ header { padding: 11px 16px 8px; flex: 0 0 auto; }
 .history-list { flex: 1; padding: 0 12px 12px; overflow-y: auto; }
 article { height: 71px; padding: 12px 16px; overflow: hidden; border-radius: 3px; cursor: pointer; content-visibility: auto; contain-intrinsic-height: 71px; }
 article:hover, article:focus-visible { outline: 0; background: var(--color-fill-1); }
+.unsent { width: 100%; padding: 12px 8px; text-align: left; color: var(--color-primary); }
+.unsent:hover { background: var(--color-fill-2); }
 .history-row { height: 22px; display: flex; align-items: center; }
 .history-chat { margin-right: 8px; color: var(--color-icon); }
 .history-row b { min-width: 0; flex: 1; overflow: hidden; color: var(--color-text-1); font-size: 14px; font-weight: 500; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; }

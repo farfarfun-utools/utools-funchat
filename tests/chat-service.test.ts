@@ -225,3 +225,21 @@ test('closes an unclosed thinking block when uTools AI stream ends or fails with
     host.ai = originalAi;
   }
 });
+
+test('unavailable built-in AI never falls back to an unrelated external route', async () => {
+  const original = host.ai;
+  const fetch = globalThis.fetch;
+  host.ai = null;
+  let called = false;
+  globalThis.fetch = async () => { called = true; throw new Error('不应调用'); };
+  try {
+    await assert.rejects(streamChat({
+      settings: { provider: 'utools', baseUrl: 'https://example.com', apiKey: 'unused' },
+      agent: { params: {} }, messages: [], onDelta() {},
+    }), /不支持 uTools AI/);
+    assert.equal(called, false);
+  } finally {
+    host.ai = original;
+    globalThis.fetch = fetch;
+  }
+});

@@ -598,3 +598,61 @@ test('openHistory 忽略等待读库期间被新会话或新历史顶掉的过�
     host.db.promises.get = originalGet;
   }
 });
+
+test('角色、未发送话题、历史话题各自保有草稿，首轮落盘保留继续输入的内容', async () => {
+  await setup({ agents: 2 });
+  host.ai = replyWith('收到');
+  const [a, b] = store.state.agents;
+  store.selectAgent(a);
+  const first = store.currentDraft.value;
+  first.text = '角色 A 的未发送内容';
+  first.imageMode = true;
+  store.selectAgent(b);
+  assert.equal(store.currentDraft.value.text, '');
+  assert.equal(store.currentDraft.value.imageMode, false);
+  store.currentDraft.value.text = '角色 B';
+  store.selectAgent(a);
+  assert.equal(store.currentDraft.value, first);
+  store.newConversation();
+  store.currentDraft.value.text = '第二份未发送内容';
+  store.selectAgent(a, a._id);
+  assert.equal(store.currentDraft.value, first);
+  first.text = '';
+  const sending = store.send('已确认的问题');
+  first.text = '保留这段本地输入';
+  await sending;
+  const history = store.state.histories[0];
+  assert.equal(store.currentDraft.value, first);
+  store.newConversation();
+  await store.send('话题二');
+  const other = store.state.histories[0];
+  store.currentDraft.value.text = '话题二的草稿';
+  await store.openHistory(history);
+  assert.equal(store.currentDraft.value.text, '保留这段本地输入');
+  await store.openHistory(other);
+  assert.equal(store.currentDraft.value.text, '话题二的草稿');
+  assert.doesNotMatch(JSON.stringify(host.db.allDocs('')), /保留这段本地输入|话题二的草稿|第二份未发送内容/);
+  store.deleteHistory(other);
+  assert.ok(!store.pendingDrafts.value.some(([key]) => key === other._id));
+  store.deleteAgent(a);
+  assert.ok(!store.pendingDrafts.value.some(([, item]) => item.agentId === a._id));
+  await store.reload();
+  assert.equal(store.pendingDrafts.value.length, 0);
+});
+
+test('a failed reply cannot overwrite new input or attach it to another agent', async () => {
+  await setup({ agents: 2 });
+  let rejectReply;
+  host.ai = () => new Promise((_, reject) => { rejectReply = reject; });
+  const sending = store.send('第一条');
+  store.currentDraft.value.text = '下一条';
+  rejectReply(new Error('模拟服务不可用'));
+  await sending;
+  assert.match(store.state.messages.at(-1).content, /模拟服务不可用/);
+  assert.equal(store.currentDraft.value.text, '下一条');
+  const history = store.state.histories[0];
+  store.selectAgent(store.state.agents.find(agent => agent._id !== history.agentId));
+  assert.equal(store.currentDraft.value.text, '');
+  await store.openHistory(history);
+  assert.equal(store.currentDraft.value.text, '下一条');
+});

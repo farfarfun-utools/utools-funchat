@@ -143,3 +143,27 @@ test('warns when a pasted PDF name has no readable file data', async () => {
     delete window.readClipboardPdf;
   }
 });
+
+test('a delayed PDF belongs only to the topic that started the extraction', async () => {
+  const store = useChatStore();
+  const module = await import('../src/features/chat/pdf-attachment.ts');
+  let finish;
+  const pending = vi.spyOn(module, 'extractPdfText').mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  store.newConversation();
+  const old = store.currentDraft.value;
+  const wrapper = mount(ChatComposer);
+  try {
+    pastePdf(wrapper.get('textarea').element);
+    await nextTick();
+    await wrapper.get('.pdf-mode-actions button:first-child').trigger('click');
+    store.newConversation();
+    finish({ content: 'Hello PDF', truncated: false });
+    await flushPromises();
+    assert.equal(wrapper.find('.pdf-attachment').exists(), false);
+    assert.match(old.pdf.content, /Hello PDF/);
+    assert.equal(old.pdf.loading, false);
+  } finally {
+    pending.mockRestore();
+    wrapper.unmount();
+  }
+});

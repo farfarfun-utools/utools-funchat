@@ -25,6 +25,10 @@ function escapeBack(): void {
     store.state.historyOpen = false;
     return;
   }
+  if (compactWindow?.matches && !store.state.sidebarCollapsed && store.state.view === 'chat') {
+    store.state.sidebarCollapsed = true;
+    return;
+  }
   if (store.state.view !== 'chat') {
     store.state.view = 'chat';
     return;

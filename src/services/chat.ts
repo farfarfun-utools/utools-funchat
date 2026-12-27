@@ -138,7 +138,8 @@ async function useUtoolsAi(ai: AiInvoker, params: ChatParams, stream: boolean, o
  */
 export async function streamChat({ settings, agent, messages, signal, onDelta }: StreamChatOptions): Promise<void> {
   const ai = host.ai;
-  const viaUtools = settings.provider === 'utools' && typeof ai === 'function';
+  const viaUtools = settings.provider === 'utools';
+  if (viaUtools && typeof ai !== 'function') throw new Error('当前环境不支持 uTools AI，请手动切换线路。');
   const stream = !agent.un_stream;
   const params: ChatParams = {
     ...agent.params,
