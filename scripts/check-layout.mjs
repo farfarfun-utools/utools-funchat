@@ -72,7 +72,7 @@ try {
       await click('button[aria-label="切换到聊天"]');
       if (width <= 720) {
         assert.ok(await s.evaluate('store.state.sidebarCollapsed'), '窄窗口没有自动收起好友栏');
-        await click('.collapse-button');
+        await click(width <= 490 ? '.agent-switch' : '.collapse-button');
         await check('.side-menu, .agent-list', true);
         await click('.agent-item');
         assert.ok(await s.evaluate('store.state.sidebarCollapsed'), '选择好友后应收起遮挡会话的列表');
@@ -81,6 +81,7 @@ try {
       await settle();
       await check('.api-setup-card');
       await s.evaluate(`store.state.settings.provider = 'utools'`);
+      if (width <= 490) await click('.agent-switch');
       await click('.add-button');
       await check('.agent-dialog[open]', true);
       await checkAvatar();
@@ -103,6 +104,7 @@ try {
       await check('.tag-input');
       await checkAvatar();
       await closeDialogs();
+      if (width <= 490) await click('.agent-mask');
       for (const label of ['API 设置', '模型参数']) {
         await click(`button[aria-label="${label}"]`);
         await check('.chat-popover', true);
@@ -135,7 +137,7 @@ try {
       }
       await navigate('settings');
       await click('.backup-actions button');
-      await check('.confirm-dialog[open]', true);
+      await check('.backup-password[open]', true);
       await closeDialogs();
       console.log(`✓ ${theme} ${width}×${height}: 页面、弹窗、头像、关闭入口`);
     }

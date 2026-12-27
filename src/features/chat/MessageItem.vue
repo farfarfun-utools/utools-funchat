@@ -16,7 +16,7 @@ const props = defineProps({
   last: { type: Boolean, default: false },
   busy: { type: Boolean, default: false },
 });
-const emit = defineEmits(['delete', 'retry']);
+const emit = defineEmits(['delete', 'retry', 'quote']);
 // 截图只抓这一块：不含头像、昵称和操作按钮，宽度也就等于气泡自身的宽度
 const body = ref();
 const copied = ref(false);
@@ -152,6 +152,9 @@ async function copyImage() {
         <button type="button" title="保存此条消息为图片" aria-label="保存此条消息为图片" :disabled="exporting" @click="exportImage">
           <i class="iconfont icon-file" aria-hidden="true"></i>
         </button>
+        <button v-if="source.trim()" type="button" title="在新话题中引用" aria-label="在新话题中引用" :disabled="busy" @click="emit('quote', source)">
+          <i class="iconfont icon-huati" aria-hidden="true"></i>
+        </button>
         <button v-if="long" type="button" :title="collapsed ? '展开此条消息' : '收起此条消息'"
           :aria-expanded="!collapsed" @click="collapsed = !collapsed">
           <i class="iconfont icon-down" :class="{ rotated: !collapsed }" aria-hidden="true"></i>
@@ -207,8 +210,8 @@ async function copyImage() {
 }
 /* 这 28px 是给对侧留的呼吸位，但出图时它就是一条纯空白，所以导出期间去掉 */
 .message-body.exporting .prose-chat { margin-right: 0; margin-left: 0; }
-.message-actions { position: absolute; bottom: -29px; left: 12px; display: flex; gap: 2px; opacity: 0; transition: opacity .2s ease; }
-.chat-user .message-actions { right: 12px; left: auto; }
+.message-actions { position: absolute; bottom: -29px; left: 0; display: flex; gap: 2px; opacity: 0; transition: opacity .2s ease; }
+.chat-user .message-actions { right: 0; left: auto; }
 .chat-box-item:hover .message-actions, .chat-box-item:focus-within .message-actions { opacity: 1; }
 .message-actions button { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; color: var(--color-icon); transition: background .14s ease, color .14s ease; }
 .message-actions button:hover { color: var(--color-primary); background: var(--color-bg-2); }

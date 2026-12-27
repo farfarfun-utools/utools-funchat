@@ -16,6 +16,7 @@ const confirmDialog = ref();
 const menuElement = ref();
 const contextMenu = reactive<{ open: boolean; x: number; y: number; agent: Agent | null }>({ open: false, x: 0, y: 0, agent: null });
 
+const withDraft = computed(() => new Set(store.pendingDrafts.value.map(([, item]) => item.agentId)));
 const filteredAgents = computed(() => {
   const value = query.value.trim().toLocaleLowerCase('zh-CN');
   if (!value) return store.state.agents;
@@ -67,6 +68,7 @@ function deleteFromMenu() {
 </script>
 
 <template>
+  <button v-if="!store.state.sidebarCollapsed" type="button" class="agent-mask" aria-label="收起好友列表" @click="store.state.sidebarCollapsed = true" />
   <aside class="agent-list" :class="{ collapsed: store.state.sidebarCollapsed }" aria-label="好友列表">
     <div class="agent-toolbar">
       <label v-if="!store.state.sidebarCollapsed" class="search-box">
@@ -101,12 +103,13 @@ function deleteFromMenu() {
     </div>
     <div class="agents-scroll">
       <article v-for="agent in filteredAgents" :key="agent._id" class="agent-item" tabindex="0" role="button"
-        :title="agent.nickname" :aria-label="agent.nickname"
+        :title="agent.nickname" :aria-label="agent.nickname + (withDraft.has(agent._id) ? '，有草稿' : '')"
         :aria-current="store.state.currentAgent?._id === agent._id ? 'true' : undefined"
         :class="{ active: store.state.currentAgent?._id === agent._id }" @click="selectAgent(agent)"
         @keydown.enter.prevent="selectAgent(agent)" @keydown.space.prevent="selectAgent(agent)"
         @contextmenu.prevent="openContextMenu($event, agent)">
         <AgentAvatar :agent="agent" :size="36" />
+        <span v-if="withDraft.has(agent._id)" class="draft-dot" title="有草稿" aria-hidden="true"></span>
         <div v-if="!store.state.sidebarCollapsed" class="agent-copy">
           <b>{{ agent.nickname }}</b>
           <small><svg v-if="agent.is_top" class="pin-marker" width="14" height="14" viewBox="0 0 48 48" fill="none" aria-hidden="true">
@@ -193,6 +196,8 @@ function deleteFromMenu() {
 }
 /* 行是 article 不是 button，全局那条 focus-visible 规则管不到它；
    这列贴着窗口左边，描边往外画会被裁掉半条，所以收到里面来 */
+.agent-item { position: relative; }
+.draft-dot { position: absolute; top: 7px; left: 37px; width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--color-bg-3); background: var(--color-primary); }
 .agent-item:focus-visible { outline: 2px solid rgba(var(--primary-6), .5); outline-offset: -2px; }
 .agent-copy { min-width: 0; margin-left: 11px; display: flex; flex: 1; flex-direction: column; }
 .agent-copy b { overflow: hidden; font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--color-text-2); text-overflow: ellipsis; white-space: nowrap; }
@@ -219,9 +224,14 @@ function deleteFromMenu() {
 .search-results b { color: var(--color-text-1); font-size: 13px; font-weight: 500; }
 .search-results small, .search-results p { color: var(--color-text-3); font-size: 11px; }
 .search-results p { padding: 20px 8px; text-align: center; }
+.agent-mask { display: none; }
 @media (max-width: 720px) {
+  .agent-mask { display: block; position: absolute; inset: 0; z-index: 39; background: #0003; }
   .agent-list { position: absolute; z-index: 40; inset: 0 auto 0 0; }
   .agent-list:not(.collapsed) { box-shadow: 4px 0 12px #0002; }
+}
+@media (max-width: 490px) {
+  .agent-list.collapsed { display: none; }
 }
 </style>
 

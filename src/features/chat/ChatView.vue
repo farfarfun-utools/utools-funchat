@@ -7,6 +7,8 @@ import ChatExportMenu from './ChatExportMenu.vue';
 import HistoryPanel from './HistoryPanel.vue';
 import ImageLightbox from './ImageLightbox.vue';
 import MessageItem from './MessageItem.vue';
+import { host } from '../../services/utools.ts';
+import { estimateTokens } from './token-count.ts';
 import { capturing } from './message-tools.js';
 
 const store = useChatStore();
@@ -15,6 +17,26 @@ const content = ref();
 const greeting = computed(() => ({ role: 'assistant', content: store.state.currentAgent?.content || '' }));
 const needsApiSetup = store.needsApiSetup;
 const quickQuestions = computed(() => (store.state.messages.length ? [] : store.state.currentAgent?.quick_questions || []));
+const builtIn = typeof host.ai === 'function';
+const manual = ref(!builtIn);
+const quote = ref('');
+const quoteDialog = ref<HTMLDialogElement>();
+
+function useBuiltIn() {
+  if (!builtIn) return;
+  const route = store.state.settings.apiRoutes?.find(item => item.provider === 'utools');
+  if (route) store.selectApiRoute(route.id);
+  else store.saveApiRoute({ id: '', name: 'uTools AI', provider: 'utools', apiKey: '', baseUrl: '' });
+}
+
+function startQuote() {
+  if (!quote.value.trim() || !store.newConversation()) return;
+  store.currentDraft.value.text = quote.value + '\n\n';
+  quoteDialog.value?.close();
+  void nextTick(() => document.querySelector<HTMLTextAreaElement>('.chat-composer textarea')?.focus());
+}
+
+watch(store.currentDraft, () => quoteDialog.value?.close());
 const apiSetup = reactive({ apiKey: store.state.settings.apiKey || '', baseUrl: store.state.settings.baseUrl || '' });
 // 标题栏显示的话题名：已落盘的话题取它的标题，新话题还没有标题就先留空
 const topicTitle = computed(() => store.agentHistories.value
@@ -107,13 +129,16 @@ watch(() => [store.state.currentAgent?._id, store.state.currentAgent?.chatId], a
 <template>
   <main class="chat-view">
     <header v-if="store.state.currentAgent" class="chat-header">
-      <AgentAvatar :agent="store.state.currentAgent" :size="34" />
+      <button class="agent-switch" type="button" :aria-expanded="!store.state.sidebarCollapsed" aria-label="切换好友" @click="store.state.sidebarCollapsed = !store.state.sidebarCollapsed">
+        <AgentAvatar :agent="store.state.currentAgent" :size="34" />
+        <span class="switch-chevron" aria-hidden="true">⌄</span>
+      </button>
       <div class="header-text">
         <b>{{ store.state.currentAgent.nickname }}</b>
         <small>
           <span v-if="topicTitle" class="header-topic">{{ topicTitle }}</span>
           <span v-if="headerModel">{{ headerModel }}</span>
-          <span v-if="store.tokenCount.value > 0">{{ store.tokenCount.value.toLocaleString() }} tokens</span>
+          <span v-if="store.tokenCount.value > 0" class="header-tokens">{{ store.tokenCount.value.toLocaleString() }} tokens</span>
         </small>
       </div>
       <div class="header-actions">
@@ -140,12 +165,19 @@ watch(() => [store.state.currentAgent?._id, store.state.currentAgent?.chatId], a
           <div v-if="needsApiSetup" class="api-setup-wrap">
             <form class="api-setup-card" @submit.prevent="saveApiSetup">
               <AgentAvatar class="setup-avatar" :agent="store.state.currentAgent" :size="60" />
-              <h1>只差一步，<button type="button" @click="store.state.view = 'help'">点击查看解锁绑定API教程</button></h1>
-              <label class="setup-field required"><span>API KEY秘钥</span><input v-model="apiSetup.apiKey" type="password" autocomplete="off" placeholder="请复制或输入KEY秘钥（令牌）"></label>
-              <label class="setup-field"><span>API地址（转发API必填，官方KEY请忽略）</span><input v-model="apiSetup.baseUrl" placeholder="示例: https://api.gpt.ge"></label>
-              <button class="setup-save" type="submit">保存并开始</button>
+              <h1>选择聊天线路</h1>
+              <div class="setup-choices">
+                <button type="button" class="setup-save" :disabled="!builtIn" @click="useBuiltIn">使用内置 AI</button>
+                <button type="button" :aria-expanded="manual" @click="manual = !manual">连接我的 API</button>
+              </div>
+              <p class="setup-tips">{{ builtIn ? '使用内置 AI 无需填写密钥，发送时将使用 uTools AI。' : '当前环境未提供 uTools AI，可连接自己的 API。' }}</p>
+              <template v-if="manual">
+                <label class="setup-field"><span>API Key</span><input v-model="apiSetup.apiKey" type="password" autocomplete="off" placeholder="输入服务商提供的密钥"></label>
+                <label class="setup-field"><span>API 地址（官方 Key 可留空）</span><input v-model="apiSetup.baseUrl" placeholder="https://api.example.com"></label>
+                <button class="setup-save" type="submit" :disabled="!apiSetup.apiKey.trim() && !apiSetup.baseUrl.trim()">保存并开始</button>
+              </template>
             </form>
-            <div class="setup-tips"><p>1、API管理：可点击聊天窗口 <i class="iconfont icon-key" aria-hidden="true"></i> API管理按钮，进行管理-支持无限添加API。</p><p>2、免费体验：可使用客户端内置 AI，或绑定自己的API使用。</p></div>
+            <button type="button" class="setup-help" @click="store.state.view = 'help'">查看配置教程</button>
           </div>
           <template v-else>
             <MessageItem v-if="greeting.content" :message="greeting" :agent="store.state.currentAgent" />
@@ -154,13 +186,22 @@ watch(() => [store.state.currentAgent?._id, store.state.currentAgent?.chatId], a
             </div>
             <MessageItem v-for="(message, index) in store.state.messages" :key="messageKey(message, index)"
               :message="message" :index="index" :agent="store.state.currentAgent" :last="index === store.state.messages.length - 1"
-              :busy="store.state.loading" @delete="store.deleteMessage" @retry="store.retryMessage" />
+              :busy="store.state.loading" @quote="quote = $event; quoteDialog?.showModal()" @delete="store.deleteMessage" @retry="store.retryMessage" />
             <div v-if="store.state.loading" class="typing" role="status"><span></span><span></span><span></span></div>
           </template>
         </div>
       </section>
     </div>
     <ChatComposer />
+    <dialog ref="quoteDialog" aria-labelledby="quote-title" class="quote-dialog" @close="quote = ''">
+      <h2 id="quote-title">在新话题中引用</h2>
+      <p>只带入下面的文字，不含原附件和其他消息。可编辑后再发送。</p>
+      <textarea v-model="quote" aria-label="引用内容" />
+      <footer><small>约 {{ estimateTokens(quote).toLocaleString() }} tokens</small>
+        <button type="button" @click="quoteDialog?.close()">取消</button>
+        <button type="button" class="setup-save" :disabled="!quote.trim()" @click="startQuote">放入新草稿</button>
+      </footer>
+    </dialog>
     <ImageLightbox />
     <Transition name="history-drawer"><HistoryPanel v-if="store.state.historyOpen" /></Transition>
   </main>
@@ -210,15 +251,35 @@ watch(() => [store.state.currentAgent?._id, store.state.currentAgent?.chatId], a
 .api-setup-card { position: relative; padding: 52px 24px 24px; border-radius: 12px; background: var(--color-bg-5); }
 .setup-avatar { position: absolute; top: -26px; left: calc(50% - 30px); }
 .api-setup-card h1 { margin-bottom: 24px; color: var(--color-text-2); font-size: 18px; font-weight: 700; line-height: 1.5; text-align: center; }
-.api-setup-card h1 button { margin-right: 8px; color: #3b82f6; font-weight: inherit; text-decoration: underline; }
-.setup-field { display: block; margin-right: 1px; margin-bottom: 20px; margin-left: 1px; color: var(--color-text-2); line-height: 22px; }
-.setup-field:first-of-type { margin-bottom: 22px; }
-.setup-field.required > span::before { content: "*"; margin-right: 4px; color: #f53f3f; }
+.setup-choices, .quote-dialog footer { display: flex; gap: 10px; align-items: center; }
+.setup-choices button, .quote-dialog button { flex: 1; min-height: 36px; padding: 0 6px; border: 1px solid var(--color-border-2); border-radius: 9px; }
+.setup-choices button[aria-expanded=true] { border-color: var(--color-primary); color: var(--color-primary); }
+.setup-help { display: block; color: var(--color-primary); margin: 12px auto; }
+.setup-field { display: block; margin: 12px 0; color: var(--color-text-2); line-height: 20px; }
+.agent-switch { display: flex; align-items: center; gap: 3px; }
+.switch-chevron { display: none; }
+.quote-dialog { margin: auto; width: min(440px, 94vw); padding: 18px; border: none; border-radius: 14px; color: var(--color-text-1); background: var(--color-bg-3); }
+.quote-dialog::backdrop { background: #0006; }
+.quote-dialog p, .quote-dialog small { font-size: 12px; line-height: 1.6; color: var(--color-text-3); }
+.quote-dialog p { margin-top: 8px; }
+.quote-dialog textarea { width: 100%; height: min(180px, 42vh); padding: 10px; margin: 12px 0; line-height: 1.5; resize: vertical; background: var(--color-fill-1); border: 1px solid var(--color-border-2); border-radius: 8px; }
+.quote-dialog footer { flex-wrap: wrap; }
+.quote-dialog small { margin-right: auto; }
 .setup-field input { width: 100%; height: 32px; margin-top: 6px; padding: 0 13px; border: 1px solid transparent; border-radius: 12px; outline: 0; background: var(--color-fill-2); }
 .setup-field input:focus { border-color: var(--color-primary); background: var(--color-bg-2); }
-.setup-save { width: calc(100% - 2px); height: 32px; margin-left: 1px; border-radius: 12px; color: #fff; background: var(--color-primary); line-height: 22px; }
+.setup-save { width: calc(100% - 2px); height: 32px; margin-left: 1px; border-radius: 12px; color: #fff; background: #04795f; line-height: 22px; }
 .setup-tips { margin-top: 12px; color: var(--color-text-3); font-size: 12px; line-height: 19.2px; }
-.setup-tips i { display: inline; color: var(--color-primary); font-size: 14px; }
+.setup-save:disabled { color: var(--color-text-3); background: var(--color-fill-2); }
+@media (max-width: 600px) {
+  .api-setup-wrap { margin: 32px 0 12px; }
+  .api-setup-card { padding: 40px 12px 12px; }
+  .api-setup-card h1 { margin-bottom: 12px; }
+  .setup-choices button { font-size: 13px; }
+  .switch-chevron { display: inline; }
+  .header-text small .header-tokens { display: none; }
+  .header-text small > span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  .header-text small .header-topic ~ span { display: none; }
+}
 .quick-questions { margin: -18px 20px 30px 66px; display: flex; flex-wrap: wrap; gap: 8px; }
 .quick-questions button { max-width: 100%; min-height: 30px; padding: 4px 14px; border: 1px solid var(--color-border-2); border-radius: 15px; color: var(--color-text-2); background: var(--color-bg-2); font-size: 13px; overflow-wrap: anywhere; }
 .quick-questions button:hover:not(:disabled) { color: var(--color-primary); border-color: var(--color-primary); }

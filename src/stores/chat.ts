@@ -18,6 +18,7 @@ import {
   syncActiveRoute,
   activeRoute,
 } from '../services/storage.ts';
+import type { ImageAttachment } from '../features/chat/attachments.ts';
 import { buildUserContent, hasContent, withPrefix } from '../features/chat/message-content.ts';
 import { estimateConversationTokens, messageText } from '../features/chat/token-count.ts';
 import { writeOptionalParams } from '../features/agents/agent-form.ts';
@@ -69,6 +70,35 @@ const state = reactive<AppState>({
   historyOpen: false,
   sidebarCollapsed: false,
   view: 'chat',
+});
+
+// 草稿只跟随当前进程，不能进入好友文档、同步、导出或 AI 工具。
+type Draft = {
+  agentId: string;
+  text: string;
+  imageMode: boolean;
+  attachments: (Partial<ImageAttachment> & { id: string; url: string; name: string; loading?: boolean })[];
+  pdf: { id: string; name: string; content: string; loading: boolean; truncated: boolean } | null;
+  selection: string;
+};
+const drafts = reactive(new Map<string, Draft>());
+function hasDraft(draft: Draft) {
+  return Boolean(draft.text || draft.attachments.length || draft.pdf || draft.selection);
+}
+function draftFor(agentId: string, key: string) {
+  if (!drafts.has(key)) drafts.set(key, { agentId, text: '', imageMode: false, attachments: [], pdf: null, selection: '' });
+  return drafts.get(key)!;
+}
+const draftKey = computed(() => state.currentAgent?.chatId || state.currentAgent?._id || '');
+const currentDraft = computed(() => draftFor(state.currentAgent?._id || '', draftKey.value));
+const pendingDrafts = computed(() => [...drafts].filter(([, draft]) => hasDraft(draft)));
+const unsentTopics = computed(() => {
+  const saved = new Set(state.histories.map(item => item._id));
+  return pendingDrafts.value.filter(([key]) => !saved.has(key));
+});
+watch(draftKey, (_, previous) => {
+  const old = drafts.get(previous);
+  if (old && !hasDraft(old)) drafts.delete(previous);
 });
 
 let abortController: AbortController | null = null;
@@ -256,12 +286,22 @@ async function refreshFromSync(): Promise<void> {
   sortAgents();
   const current = state.agents.find((agent) => agent._id === currentId);
   if (current && chatId) current.chatId = chatId;
+  for (const [key, draft] of drafts) {
+    if (!state.agents.some(agent => agent._id === draft.agentId)) drafts.delete(key);
+  }
   state.currentAgent = current || state.agents[0] || null;
   // 别的设备往同一条话题里追加了消息时，屏幕上这份是旧的；更要紧的是下一次
   // persistCurrentConversation 会拿这份旧的整条写回去，对面刚写的内容就没了。
   // 话题在别处被删掉的情况不动屏幕——正看着的内容不该凭空消失。
   const opened = chatId ? state.histories.find((item) => item._id === chatId) : undefined;
-  if (opened && opened._rev !== openRev) adoptStoredMessages(await historyMessages(opened._id));
+  if (!current) {
+    adoptStoredMessages([]);
+    presetHidden = Boolean(state.currentAgent);
+    clearParamOverrides();
+  } else if (opened && opened._rev !== openRev) {
+    const messages = await historyMessages(opened._id);
+    if (!state.loading && state.currentAgent?.chatId === opened._id) adoptStoredMessages(messages);
+  }
   syncAgentFeatures();
 }
 
@@ -271,7 +311,14 @@ function registerHostEvents(): void {
     const text = intentTextOf(action);
     const roleEntry = action.code.startsWith(AGENT_FEATURE_PREFIX);
     enterIntent.value = { seq: enterIntent.value.seq + 1, text: roleEntry ? '' : text };
-    if (!roleEntry || !text.trim()) return;
+    if (!text.trim()) return;
+    if (!roleEntry) {
+      state.view = 'chat';
+      const draft = currentDraft.value;
+      if (hasDraft(draft) || draft.imageMode) draft.selection = text;
+      else draft.text = text;
+      return;
+    }
     state.view = 'chat';
     const agent = state.agents.find((item) => `${AGENT_FEATURE_PREFIX}${item._id}` === action.code && item.superPanel === true);
     if (!agent) {
@@ -317,6 +364,7 @@ function sortAgents(): void {
 }
 
 async function init(): Promise<void> {
+  drafts.clear();
   // 必须串行：loadAgents 开头会做一次性的旧数据搬迁，chat@ 文档也在搬迁范围内，
   // 并发读会漏掉刚搬进来的会话
   state.agents = await loadAgents();
@@ -351,6 +399,8 @@ async function init(): Promise<void> {
 async function reload(): Promise<void> {
   conversationEpoch += 1;
   stop(false);
+  drafts.clear();
+  enterIntent.value = { seq: enterIntent.value.seq + 1, text: '' };
   clearParamOverrides();
   state.settings = loadSettings();
   state.agents = await loadAgents();
@@ -366,14 +416,16 @@ async function reload(): Promise<void> {
   syncAgentFeatures();
 }
 
-function selectAgent(agent: Agent | null | undefined): boolean {
+function selectAgent(agent: Agent | null | undefined, topic?: string): boolean {
   if (!agent || !stop()) return false;
   conversationEpoch += 1;
   clearParamOverrides();
-  delete agent.chatId;
+  const key = topic ?? unsentTopics.value.findLast(([, draft]) => draft.agentId === agent._id)?.[0];
+  if (key && key !== agent._id) agent.chatId = key;
+  else delete agent.chatId;
   state.currentAgent = agent;
-  adoptStoredMessages(initialMessages(agent));
-  presetHidden = false;
+  presetHidden = Boolean(agent.chatId);
+  adoptStoredMessages(presetHidden ? [] : initialMessages(agent));
   state.error = '';
   state.historyOpen = false;
   state.view = 'chat';
@@ -485,7 +537,9 @@ function updateAgent(agent: Agent, values: AgentFormValues): void {
 function deleteAgent(agent: Agent): void {
   const index = state.agents.indexOf(agent);
   if (index < 0) return;
+  if (state.currentAgent?._id === agent._id && !stop()) return;
   removeAgent(agent._id);
+  for (const [key, draft] of drafts) if (draft.agentId === agent._id) drafts.delete(key);
   state.agents.splice(index, 1);
   syncAgentFeatures();
   dropHistories((history) => history.agentId === agent._id);
@@ -508,13 +562,15 @@ function togglePin(agent: Agent): void {
   sortAgents();
 }
 
-function newConversation(): void {
-  if (!stop()) return;
+function newConversation(): boolean {
+  if (!stop()) return false;
   conversationEpoch += 1;
   clearParamOverrides();
   adoptStoredMessages([]);
   presetHidden = Boolean(state.currentAgent);
   if (state.currentAgent) state.currentAgent.chatId = nextChatId(state.currentAgent._id);
+  state.historyOpen = false;
+  return true;
 }
 
 /**
@@ -614,7 +670,15 @@ function persistCurrentConversation(): boolean {
   if (!unsavedMessages) return true;
   if (!state.currentAgent || !state.messages.some((message) => message.role === 'user')) return true;
   const id = state.currentAgent.chatId || nextChatId(state.currentAgent._id);
-  state.currentAgent.chatId = id;
+  // 首条回复落盘时换成正式话题 ID，保住流式生成期间继续输入的下一条。
+  if (!state.currentAgent.chatId) {
+    const draft = drafts.get(state.currentAgent._id);
+    if (draft) {
+      drafts.set(id, draft);
+      drafts.delete(state.currentAgent._id);
+    }
+    state.currentAgent.chatId = id;
+  }
   const firstUser = state.messages.find((message) => message.role === 'user');
   const existing = state.histories.find((history) => history._id === id);
   try {
@@ -655,7 +719,9 @@ async function openHistory(history: History): Promise<void> {
 }
 
 function deleteHistory(history: History): void {
+  if (state.currentAgent?.chatId === history._id && !stop()) return;
   removeHistory(history._id);
+  drafts.delete(history._id);
   dropHistories((item) => item._id === history._id);
   sortAgents();
   if (state.currentAgent?.chatId === history._id) newConversation();
@@ -767,7 +833,9 @@ const agentHistories = computed(() => state.histories.filter((history) => histor
 // 「还没配过线路」：uTools AI 不需要填任何东西，私有线路则地址和密钥一个都没有才算没配。
 // ChatView（整屏引导）和 ChatComposer（token 计数要不要显示）判断的是同一件事，
 // 以前两边各写了一遍一模一样的表达式。
-const needsApiSetup = computed(() => state.settings.provider !== 'utools' && !state.settings.apiKey && !state.settings.baseUrl);
+const needsApiSetup = computed(() => state.settings.provider === 'utools'
+  ? typeof host.ai !== 'function'
+  : !state.settings.apiKey && !state.settings.baseUrl);
 // 本次话题实际会用的模型：临时调参改过就显示改后的，界面上不能还停在好友自己的设置
 const activeModel = computed(() => paramOverrides.model || state.currentAgent?.params?.model || state.settings.model || '');
 
@@ -780,6 +848,10 @@ export function useChatStore() {
     activeModel,
     needsApiSetup,
     enterIntent,
+    currentDraft,
+    pendingDrafts,
+    unsentTopics,
+    hasDraft,
     paramOverrides,
     setParamOverrides,
     init,
